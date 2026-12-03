@@ -1,0 +1,17 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "codex-mcp-for-agy",
+  "displayName": "CODEX-MCP-FOR-AGY",
+  "version": "0.2.0",
+  "description": "Delegate code reviews and isolated implementation plans to the local Codex CLI.",
+  "author": {
+    "name": "xiaosunsun1104",
+    "url": "https://github.com/xiaosunsun1104"
+  },
+  "repository": "https://github.com/xiaosunsun1104/CODEX-MCP-FOR-AGY",
+  "license": "MIT",
+  "suggestedPrompts": [
+    "Ask Codex to independently review my current changes, then verify each finding.",
+    "请制定修复方案，让 Codex 在独立副本里实现并测试，然后检查补丁。"
+  ]
+}

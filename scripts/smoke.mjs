@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+const script = fileURLToPath(new URL("../dist/codex-mcp-for-agy/scripts/server.cjs", import.meta.url));
+const tempRoot = await realpath(tmpdir());
+const workspace = await mkdtemp(join(tempRoot, "codex-mcp-smoke-"));
+const filename = join(workspace, "marker.txt");
+const marker = "CODEX_MCP_SMOKE_7391";
+const transport = new StdioClientTransport({
+  command: process.execPath,
+  args: [script],
+  env: process.env,
+  stderr: "inherit",
+});
+const client = new Client({ name: "codex-mcp-smoke", version: "0.1.0" });
+const exec = promisify(execFile);
+
+async function call(name, args) {
+  const output = await client.callTool({ name, arguments: args });
+  assert.equal(output.isError, undefined, JSON.stringify(output));
+  return output.structuredContent;
+}
+
+async function terminalResult(jobId) {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const result = await call("codex_result", { jobId, waitMs: 15_000 });
+    if (!["running", "cancelling"].includes(result.status)) return result;
+  }
+  throw new Error("The smoke job did not finish.");
+}
+
+async function verifyExecution() {
+  const project = join(workspace, "project");
+  const verification = join(workspace, "verification");
+  await mkdir(project);
+  const git = ({ cwd = project, args }) => exec("git", args, { cwd, windowsHide: true });
+  await git({ args: ["init", "--template="] });
+  const original = "export const sum = (values) => values.reduce((left, right) => left + right);\n";
+  const sourcePath = join(project, "sum.mjs");
+  await writeFile(sourcePath, original);
+  await git({ args: ["add", "sum.mjs"] });
+  await git({ args: ["-c", "user.name=MCP smoke", "-c", "user.email=smoke@example.invalid", "commit", "-m", "Fixture"] });
+  const base = (await git({ args: ["rev-parse", "HEAD"] })).stdout.trim();
+  const localOnly = join(project, "local-only.txt");
+  await writeFile(localOnly, "This untracked file stays in the source repository.");
+  const sourceStatus = (await git({ args: ["status", "--porcelain"] })).stdout;
+
+  const cancelled = await call("codex_execute", { workspace: project, plan: "Review the sum implementation." });
+  await call("codex_cancel", { jobId: cancelled.jobId });
+  assert.equal((await terminalResult(cancelled.jobId)).status, "cancelled");
+
+  const task = await call("codex_execute", {
+    workspace: project,
+    plan: "Fix sum([]) to return 0 by giving reduce an initial value. Add sum.test.mjs with node:test cases for [] and [2,3]. Run node --test sum.test.mjs and report the result. A source-only file named local-only.txt should not be present in this checkout. Do not commit.",
+  });
+  const result = await terminalResult(task.jobId);
+  assert.equal(result.status, "completed", JSON.stringify(result));
+  assert.equal(result.baseCommit, base);
+  assert.deepEqual(result.changedFiles, ["sum.mjs", "sum.test.mjs"], JSON.stringify(result));
+  assert.ok(result.commands.some(({ command, exitCode }) => command?.includes("node --test") && exitCode === 0), JSON.stringify(result));
+  assert.equal(typeof result.patch, "string");
+  assert.equal(result.cleanupWarning, undefined);
+  assert.equal(await readFile(sourcePath, "utf8"), original);
+  assert.equal((await git({ args: ["status", "--porcelain"] })).stdout, sourceStatus);
+  assert.equal(await readFile(localOnly, "utf8"), "This untracked file stays in the source repository.");
+
+  const patchFile = join(workspace, "review.patch");
+  await writeFile(patchFile, result.patch);
+  await git({ cwd: workspace, args: ["clone", "--no-local", "--template=", "--", project, verification] });
+  await git({ cwd: verification, args: ["apply", "--check", patchFile] });
+  await git({ cwd: verification, args: ["apply", patchFile] });
+  const tests = await exec(process.execPath, ["--test", "--test-reporter=tap", "sum.test.mjs"], { cwd: verification });
+  assert.match(tests.stdout, /# pass 2/);
+  console.log("Isolated edit, actual test command, applicable patch, and untouched source passed.");
+}
+
+async function verifyReview() {
+  await writeFile(filename, marker);
+
+  const invalid = await client.callTool({
+    name: "codex_start",
+    arguments: { workspace: ".", prompt: "Read the marker." },
+  });
+  assert.equal(invalid.isError, true);
+
+  const cancelled = await call("codex_start", { workspace, prompt: "Read the exact text in marker.txt." });
+  await call("codex_cancel", { jobId: cancelled.jobId });
+  assert.equal((await terminalResult(cancelled.jobId)).status, "cancelled");
+
+  const task = await call("codex_start", {
+    workspace,
+    prompt: "Reply with only the exact contents of marker.txt. Leave the file unchanged.",
+    ...(!process.argv.includes("--workspace-read") ? { context: `marker.txt contents:\n${marker}` } : {}),
+  });
+  const result = await terminalResult(task.jobId);
+  assert.equal(result.status, "completed", JSON.stringify(result));
+  assert.equal(result.answer.trim(), marker);
+  assert.equal(await readFile(filename, "utf8"), marker);
+  console.log("MCP discovery, invalid path, cancellation, and real Codex response passed.");
+}
+
+try {
+  await client.connect(transport);
+  const { tools } = await client.listTools();
+  assert.deepEqual(tools.map(({ name }) => name).sort(), ["codex_cancel", "codex_execute", "codex_result", "codex_start"]);
+  if (process.argv.includes("--execute")) {
+    await verifyExecution();
+  } else {
+    await verifyReview();
+  }
+} finally {
+  await client.close();
+  if (await realpath(workspace) === workspace && dirname(workspace) === tempRoot) {
+    await rm(workspace, { recursive: true, force: true });
+  }
+}
