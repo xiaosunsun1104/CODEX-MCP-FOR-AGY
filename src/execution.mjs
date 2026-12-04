@@ -24,7 +24,7 @@ async function git(command, cwd, args, signal, encoding = "utf8") {
   return stdout;
 }
 
-export function startExecution({ cwd, plan }, onComplete) {
+export function startExecution({ cwd, plan, testCommands }, onComplete, onPhase) {
   const gitCommand = resolveOnPath("git");
   if (!gitCommand) throw new Error("Git must be on PATH to run an implementation job.");
 
@@ -56,7 +56,8 @@ export function startExecution({ cwd, plan }, onComplete) {
       result = await new Promise((resolve, reject) => {
         signal.throwIfAborted();
         try {
-          const stop = startCodex({ cwd: checkout, prompt: plan, sandboxMode: "workspace-write" }, (output) => {
+          onPhase("running_codex");
+          const stop = startCodex({ cwd: checkout, prompt: plan, sandboxMode: "workspace-write", testCommands }, (output) => {
             signal.removeEventListener("abort", cancel);
             resolve(output);
           });
@@ -70,6 +71,7 @@ export function startExecution({ cwd, plan }, onComplete) {
       });
 
       if (result.status === "completed") {
+        onPhase("collecting_patch");
         await gitWork(["add", "-A", "--", "."]);
         const changed = await gitWork(["diff", "--cached", "--no-renames", "--name-only", "-z", baseCommit, "--"]);
         const changedFiles = changed.split("\0").slice(0, -1);

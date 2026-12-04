@@ -42,7 +42,7 @@ If Codex responds on Windows but direct file reads fail, try a standalone Codex 
 | Tool | Purpose |
 | --- | --- |
 | `codex_start` | Submit a task and workspace path, optionally attach a diff or source excerpts, then receive a job ID |
-| `codex_execute` | Submit an implementation plan to edit and test in a temporary Git checkout, then receive a job ID |
+| `codex_execute` | Run a plan in a temporary Git checkout; use `testCommands` to track exact test exit codes |
 | `codex_result` | Check status and retrieve the result, with an optional wait of up to 20 seconds |
 | `codex_cancel` | Stop an active job started by the plugin |
 
@@ -58,6 +58,24 @@ Open a Git project with an existing commit in Antigravity and make sure Git is o
 
 Implementation starts in a temporary checkout of committed `HEAD`. Local changes, installed dependencies, and submodule working directories stay in the source workspace. Codex can edit files and run local tests in the checkout. The result includes the base commit, patch, changed files, and observed command output. Antigravity decides whether to apply the patch to the source. Patches over 60 KB are marked as omitted, so their plans can be split into smaller tasks. The bridge attempts to clean up the checkout at the end of the job.
 
-Run `npm run smoke` to verify supplied context or use `npm run smoke -- --workspace-read` to verify direct file reads. Run `npm run smoke -- --execute` to verify edits, test exit codes, patch application, and source isolation. These tests use your current Codex account. To remove the plugin, run `agy plugin uninstall codex-mcp-for-agy`.
+## Local job status
 
-v0.2.0 is a Windows preview. macOS and Linux installation still need testing. Source is covered by the [MIT license](LICENSE), and the plugin bundle includes third-party notices.
+Set `CODEX_MCP_STATUS_DIR` in the MCP server's environment to an absolute path to a private directory. You can also add it to `mcpServers.codex.env` in the installed plugin's `mcp_config.json`, preserving any existing variables, and reload the plugin. Status export is off by default.
+
+Each job writes a `codex-job-<jobId>.json` snapshot for a local dashboard.
+
+| Field | Meaning |
+| --- | --- |
+| `schemaVersion`, `jobId`, `kind` | Format version 1, job ID, and `review` or `implementation` |
+| `status` | `running`, `cancelling`, `completed`, `failed`, `cancelled`, or `timed_out` |
+| `phase` | `preparing_checkout`, `running_codex`, `collecting_patch`, or `finished` |
+| `startedAt`, `updatedAt`, `elapsedMs` | UTC timestamps and elapsed milliseconds |
+| `testStatus`, `patchReady` | Test outcome and whether the result has a nonempty patch available for review |
+
+`testStatus` can be `not_requested`, `pending`, `passed`, `failed`, or `unverified`. List exact `testCommands` in `codex_execute` to track observed exit codes. A command that cannot be matched stays unverified. Job completion and test success are separate fields.
+
+The snapshots contain only these fields. Project paths, prompts, command output, and patches stay in the existing MCP workflow. Active jobs refresh roughly every 15 seconds. Readers can mark an active record as unknown after 45 seconds without an update. The bridge periodically removes records older than 24 hours when writing status. This interface is available for a local dashboard; Agent HUD needs a separate adapter.
+
+Run `npm test` to check status and exit-code tracking. Run `npm run smoke` to verify supplied context or use `npm run smoke -- --workspace-read` to verify direct file reads. Run `npm run smoke -- --execute --status` to verify edits, test exit codes, patch application, source isolation, and status snapshots. Integration tests use your current Codex account. To remove the plugin, run `agy plugin uninstall codex-mcp-for-agy`.
+
+The current version is a Windows preview. macOS and Linux installation still need testing. Source is covered by the [MIT license](LICENSE), and the plugin bundle includes third-party notices.

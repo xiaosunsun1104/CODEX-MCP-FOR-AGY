@@ -42,7 +42,7 @@ agy plugin install ./dist/codex-mcp-for-agy
 | 工具 | 用途 |
 | --- | --- |
 | `codex_start` | 提交项目绝对路径和任务，支持选填 diff 或代码片段，返回任务 ID |
-| `codex_execute` | 把实现方案交给 Codex，在临时 Git 副本中改代码和跑测试，返回任务 ID |
+| `codex_execute` | 在临时 Git 副本中执行方案；可用 `testCommands` 指定需要验证退出码的测试命令 |
 | `codex_result` | 查询状态和结果，单次最多等 20 秒 |
 | `codex_cancel` | 停止当前插件发起的任务 |
 
@@ -58,6 +58,24 @@ Antigravity 可把相关 diff 或代码片段放进 `context`，让 Codex 基于
 
 执行模式从项目已提交的 `HEAD` 创建临时副本。未提交改动、本地依赖和子模块工作目录不会带进去。Codex 可在副本内写文件和运行本地测试。完成后，插件返回基准提交、补丁、变更文件和实际命令输出，原工作区由 Antigravity 决定是否应用补丁。超过 60 KB 的补丁会标记为省略，此时可分成更小的任务。任务结束后，桥接器会尝试清理临时副本。
 
-运行 `npm run smoke` 验证传入内容的只读审阅，运行 `npm run smoke -- --workspace-read` 验证自行读取工作区。运行 `npm run smoke -- --execute` 验证修改、测试退出码、补丁应用和原仓库隔离。验证使用当前 Codex 账户。卸载命令为 `agy plugin uninstall codex-mcp-for-agy`。
+## 本地任务状态
 
-v0.2.0 为 Windows 预览版，macOS 和 Linux 安装仍待实测。源码采用 [MIT 许可证](LICENSE)，插件包附带第三方许可证声明。
+把 `CODEX_MCP_STATUS_DIR` 设为 MCP 服务进程能访问的私有目录的绝对路径，即可启用状态输出。也可以在已安装插件的 `mcp_config.json` 中，把它加到 `mcpServers.codex.env`，保留原有变量，然后重载插件。这个功能默认关闭。
+
+每个任务生成一个 `codex-job-<jobId>.json`。本地面板可以读取以下字段：
+
+| 字段 | 含义 |
+| --- | --- |
+| `schemaVersion`、`jobId`、`kind` | 当前格式版本为 1；任务 ID；`review` 或 `implementation` |
+| `status` | `running`、`cancelling`、`completed`、`failed`、`cancelled` 或 `timed_out` |
+| `phase` | `preparing_checkout`、`running_codex`、`collecting_patch` 或 `finished` |
+| `startedAt`、`updatedAt`、`elapsedMs` | UTC 时间戳和已用毫秒数 |
+| `testStatus`、`patchReady` | 测试状态，以及结果是否包含可供审阅的非空补丁 |
+
+`testStatus` 可能是 `not_requested`、`pending`、`passed`、`failed` 或 `unverified`。在 `codex_execute` 中声明准确的 `testCommands` 后，插件根据真正观察到的命令退出码汇总。没有观察到匹配命令时显示 `unverified`。任务结束和测试通过各有独立字段。
+
+状态文件只含这些字段。项目路径、提示词、命令输出和补丁仍通过原有的 MCP 流程处理。运行中的记录约每 15 秒更新一次，超过 45 秒未更新时，读取方可标为状态未知。插件写入状态时会定期清理超过 24 小时的记录。此接口可供本地面板读取，Agent HUD 适配器需要单独接入。
+
+运行 `npm test` 验证状态与退出码判断。运行 `npm run smoke` 验证只读审阅，或运行 `npm run smoke -- --workspace-read` 验证直接读取。运行 `npm run smoke -- --execute --status` 验证修改、测试退出码、补丁应用、原仓库隔离和状态文件。集成验证使用当前 Codex 账户。卸载命令为 `agy plugin uninstall codex-mcp-for-agy`。
+
+当前版本为 Windows 预览版，macOS 和 Linux 安装仍待实测。源码采用 [MIT 许可证](LICENSE)，插件包附带第三方许可证声明。

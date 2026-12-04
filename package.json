@@ -1,7 +1,7 @@
 {
   "name": "codex-mcp-for-agy",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -14,6 +14,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "build:windows": "npm run build && powershell -NoProfile -File installers/build-windows.ps1",
+    "test": "node --test tests/*.test.mjs",
     "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
